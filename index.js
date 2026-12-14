@@ -22,33 +22,54 @@ export const Config = z.object({
   enabled: z
     .boolean()
     .default(true)
+    .volatile()
     .description('启用自定义自动压缩阈值 / Enable custom auto-compaction threshold'),
   thresholdTokens: z
     .natural()
     .min(0)
     .default(350000)
+    .volatile()
     .description('目标触发阈值（Token 数，如 350000 = 350K；设为 0 则仅按 thresholdRatio 计算）'),
   thresholdRatio: z
     .number()
     .min(0.05)
     .max(0.95)
     .default(0.75)
+    .volatile()
     .description('上下文窗口比例上限 / 回退比例（当 thresholdTokens 为 0 或大于模型窗口时生效）'),
   retainRatio: z
     .number()
     .min(0.02)
     .max(0.5)
     .default(0.16)
+    .volatile()
     .description('压缩后原文保留比例（自动限制在触发比例的 50% 以内）'),
   presets: z
     .array(z.string())
     .default([...DEFAULT_PRESETS])
+    .volatile()
     .description('生效的 Agent 模式列表（默认 ["*"] 表示除排除项外的全部模式）'),
   excludePresets: z
     .array(z.string())
     .default([...DEFAULT_EXCLUDE_PRESETS])
+    .volatile()
     .description('排除的 Agent 模式列表（默认排除 chat 聊天模式）'),
 });
+
+function unwrap(val) {
+  return val && typeof val.get === 'function' ? val.get() : val;
+}
+
+function readLiveConfig(raw = {}) {
+  return normalizeConfig({
+    enabled: unwrap(raw.enabled),
+    thresholdTokens: unwrap(raw.thresholdTokens),
+    thresholdRatio: unwrap(raw.thresholdRatio),
+    retainRatio: unwrap(raw.retainRatio),
+    presets: unwrap(raw.presets),
+    excludePresets: unwrap(raw.excludePresets),
+  });
+}
 
 function withinFiber(fiber, root) {
   let cur = fiber;
@@ -89,7 +110,7 @@ async function resolveWindowForTarget(ctx, target, signal) {
 }
 
 export function apply(ctx, rawConfig) {
-  let config = normalizeConfig(rawConfig);
+  let config = readLiveConfig(rawConfig);
   const originalConfigs = new Map();
 
   function syncMountedPresets(contextWindow = DEFAULT_CONTEXT_WINDOW) {
@@ -141,6 +162,11 @@ export function apply(ctx, rawConfig) {
     }));
     return { persisted: true };
   }
+
+  ctx.on('loader/volatile-update', () => {
+    config = readLiveConfig(rawConfig);
+    syncMountedPresets();
+  });
 
   ctx.effect(() => {
     syncMountedPresets();
@@ -217,7 +243,7 @@ export function apply(ctx, rawConfig) {
 
           const { persisted } = await persistPatch(patch);
           const presetId = agent ? ctx.agentPresets?.composedPreset?.(agent.ctx) : undefined;
-          const active = Boolean(config.enabled && matchesPreset(config.presets, presetId));
+          const active = Boolean(config.enabled && matchesPreset(config.presets, presetId, config.excludePresets));
           const policy = computePolicy(config, contextWindow);
           const note = persisted
             ? '已保存至当前配置并立即生效。'

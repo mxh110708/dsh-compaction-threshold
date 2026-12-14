@@ -1,0 +1,503 @@
+window.__ModuleLoader__.load({
+  id: '@mxh110708/dsh-compaction-threshold',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const WINDOW_1M = 1048576;
+
+    function parseList(text) {
+      const seen = new Set();
+      const out = [];
+      for (const part of String(text || '').split(/[\r\n,;\s]+/)) {
+        const item = part.trim();
+        if (!item) continue;
+        const k = item.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(item);
+      }
+      return out;
+    }
+
+    function ToggleSwitch({ checked, disabled, onChange, label }) {
+      return h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': checked,
+          'aria-label': label,
+          disabled,
+          onClick: () => !disabled && onChange(!checked),
+          style: {
+            width: 38,
+            height: 22,
+            borderRadius: 999,
+            border: '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16))',
+            background: checked ? '#22c55e' : 'rgba(255,255,255,0.12)',
+            position: 'relative',
+            cursor: disabled ? 'not-allowed' : 'pointer',
+            opacity: disabled ? 0.5 : 1,
+            padding: 0,
+            transition: 'background 0.15s ease',
+            flexShrink: 0,
+          },
+        },
+        h('span', {
+          style: {
+            position: 'absolute',
+            top: 2,
+            left: checked ? 18 : 2,
+            width: 16,
+            height: 16,
+            borderRadius: '50%',
+            background: '#ffffff',
+            transition: 'left 0.15s ease',
+          },
+        }),
+      );
+    }
+
+    function CompactionConfigPanel({ form }) {
+      const subscribe = React.useCallback((cb) => form.subscribe(cb), [form]);
+      const getSnapshot = React.useCallback(() => form.getSnapshot(), [form]);
+      const snap = React.useSyncExternalStore(subscribe, getSnapshot);
+
+      const val = snap.value || {};
+      const [enabled, setEnabled] = React.useState(val.enabled !== false);
+      const [tokensText, setTokensText] = React.useState(String(val.thresholdTokens ?? 350000));
+      const [ratioPct, setRatioPct] = React.useState(
+        Math.round(((val.thresholdRatio ?? 0.75) * 100) * 10) / 10,
+      );
+      const [retainPct, setRetainPct] = React.useState(
+        Math.round(((val.retainRatio ?? 0.16) * 100) * 10) / 10,
+      );
+      const [presetsText, setPresetsText] = React.useState(
+        Array.isArray(val.presets) ? val.presets.join(', ') : '*',
+      );
+      const [excludeText, setExcludeText] = React.useState(
+        Array.isArray(val.excludePresets) ? val.excludePresets.join(', ') : 'chat',
+      );
+      const [saving, setSaving] = React.useState(false);
+      const [notice, setNotice] = React.useState(null);
+
+      React.useEffect(() => {
+        if (snap.status !== 'ready' || !snap.value) return;
+        setEnabled(snap.value.enabled !== false);
+        setTokensText(String(snap.value.thresholdTokens ?? 350000));
+        setRatioPct(Math.round(((snap.value.thresholdRatio ?? 0.75) * 100) * 10) / 10);
+        setRetainPct(Math.round(((snap.value.retainRatio ?? 0.16) * 100) * 10) / 10);
+        setPresetsText(Array.isArray(snap.value.presets) ? snap.value.presets.join(', ') : '*');
+        setExcludeText(
+          Array.isArray(snap.value.excludePresets) ? snap.value.excludePresets.join(', ') : 'chat',
+        );
+      }, [snap.status, snap.revision]);
+
+      const writable = snap.status === 'ready' && snap.writable && !saving;
+
+      const parsedTokens = Number(tokensText.trim());
+      const validTokens = Number.isInteger(parsedTokens) && parsedTokens >= 0;
+      const effective1MRatio =
+        validTokens && parsedTokens > 0
+          ? Math.min(ratioPct / 100, parsedTokens / WINDOW_1M)
+          : ratioPct / 100;
+      const effective1MTokens = Math.floor(WINDOW_1M * Math.min(0.95, Math.max(0.05, effective1MRatio)));
+
+      const handleSave = async () => {
+        setNotice(null);
+        if (!validTokens || (parsedTokens > 0 && parsedTokens < 10000)) {
+          setNotice({ tone: 'error', text: '目标 Token 数请填 0（纯按比例）或 >= 10000 的整数（如 350000）' });
+          return;
+        }
+        const ratio = Number(ratioPct) / 100;
+        if (!Number.isFinite(ratio) || ratio < 0.05 || ratio > 0.95) {
+          setNotice({ tone: 'error', text: '窗口比例上限必须在 5% ~ 95% 之间' });
+          return;
+        }
+        const retain = Number(retainPct) / 100;
+        if (!Number.isFinite(retain) || retain < 0.02 || retain > 0.5) {
+          setNotice({ tone: 'error', text: '原文保留比例必须在 2% ~ 50% 之间' });
+          return;
+        }
+        const presets = parseList(presetsText);
+        if (presets.length === 0) {
+          setNotice({ tone: 'error', text: '生效模式不能为空，可填 * 表示全部模式' });
+          return;
+        }
+        const excludePresets = parseList(excludeText);
+
+        setSaving(true);
+        try {
+          const ok = await form.mutate([
+            { op: 'set', path: ['enabled'], value: enabled },
+            { op: 'set', path: ['thresholdTokens'], value: parsedTokens },
+            { op: 'set', path: ['thresholdRatio'], value: Math.round(ratio * 10000) / 10000 },
+            { op: 'set', path: ['retainRatio'], value: Math.round(retain * 10000) / 10000 },
+            { op: 'set', path: ['presets'], value: presets },
+            { op: 'set', path: ['excludePresets'], value: excludePresets },
+          ]);
+          setNotice(
+            ok
+              ? { tone: 'success', text: '已保存并立即生效（无需重启 DSH）' }
+              : { tone: 'error', text: '保存被拒绝，请检查参数范围' },
+          );
+        } catch (err) {
+          setNotice({ tone: 'error', text: `保存失败: ${err?.message || String(err)}` });
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      const cardStyle = {
+        border: '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.12))',
+        borderRadius: 12,
+        padding: 18,
+        background: 'var(--dsw-alias-bg-surface, rgba(255,255,255,0.03))',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 16,
+      };
+      const rowStyle = {
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 16,
+      };
+      const labelStyle = { fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-primary, #f1f5f9)' };
+      const hintStyle = { fontSize: 12, color: 'var(--dsw-alias-label-secondary, #94a3b8)', marginTop: 3 };
+      const inputStyle = {
+        width: '100%',
+        boxSizing: 'border-box',
+        padding: '8px 10px',
+        borderRadius: 8,
+        border: '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16))',
+        background: 'var(--dsw-alias-bg-base, rgba(0,0,0,0.22))',
+        color: 'var(--dsw-alias-label-primary, #f1f5f9)',
+        fontSize: 13,
+        fontFamily: 'inherit',
+      };
+      const chipBtn = (active) => ({
+        padding: '5px 10px',
+        borderRadius: 8,
+        border: active
+          ? '1px solid #38bdf8'
+          : '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16))',
+        background: active ? 'rgba(56,189,248,0.18)' : 'transparent',
+        color: active ? '#e0f2fe' : 'var(--dsw-alias-label-primary, #e2e8f0)',
+        fontSize: 12,
+        cursor: writable ? 'pointer' : 'not-allowed',
+      });
+
+      if (snap.status === 'loading') {
+        return h('div', { style: cardStyle }, h('div', { style: hintStyle }, '正在加载压缩阈值配置…'));
+      }
+      if (snap.status === 'unavailable') {
+        return h(
+          'div',
+          { style: cardStyle },
+          h('div', { style: hintStyle }, '插件当前未启用或未加载，启用后即可在此自由调整压缩阈值。'),
+        );
+      }
+
+      return h(
+        'div',
+        { style: cardStyle },
+        h(
+          'div',
+          { style: { fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary, #f8fafc)' } },
+          '自动压缩阈值配置',
+        ),
+        // Master toggle
+        h(
+          'div',
+          { style: rowStyle },
+          h(
+            'div',
+            null,
+            h('div', { style: labelStyle }, '启用自定义自动压缩阈值'),
+            h('div', { style: hintStyle }, '关闭后自动恢复 DSH 官方默认压缩阈值。'),
+          ),
+          h(ToggleSwitch, {
+            checked: enabled,
+            disabled: !writable,
+            label: '启用自定义自动压缩阈值',
+            onChange: setEnabled,
+          }),
+        ),
+        // Target token count
+        h(
+          'div',
+          { style: { opacity: enabled ? 1 : 0.55 } },
+          h('div', { style: labelStyle }, '目标触发 Token 数（任意整数；填 0 表示纯按下方比例）'),
+          h(
+            'div',
+            { style: hintStyle },
+            `当前 1M 窗口（1,048,576）下实际触发点：约 ${effective1MTokens.toLocaleString('en-US')} tokens（${(effective1MRatio * 100).toFixed(1)}%）`,
+          ),
+          h(
+            'div',
+            { style: { display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' } },
+            [
+              [250000, '250K'],
+              [350000, '350K（推荐）'],
+              [512000, '512K（对标 Codex）'],
+              [650000, '650K'],
+              [0, '纯按比例 (0)'],
+            ].map(([num, text]) =>
+              h(
+                'button',
+                {
+                  key: String(num),
+                  type: 'button',
+                  disabled: !writable,
+                  style: chipBtn(validTokens && parsedTokens === num),
+                  onClick: () => setTokensText(String(num)),
+                },
+                text,
+              ),
+            ),
+          ),
+          h('input', {
+            type: 'number',
+            min: 0,
+            step: 10000,
+            value: tokensText,
+            disabled: !writable,
+            onChange: (e) => setTokensText(e.target.value),
+            style: { ...inputStyle, marginTop: 8 },
+          }),
+        ),
+        // Ratio ceiling / fallback slider + input
+        h(
+          'div',
+          { style: { opacity: enabled ? 1 : 0.55 } },
+          h(
+            'div',
+            { style: rowStyle },
+            h(
+              'div',
+              null,
+              h('div', { style: labelStyle }, '上下文窗口比例上限 / 回退比例（%）'),
+              h('div', { style: hintStyle }, '当 Token 数设为 0 时按此比例触发；切到 128K 等小窗口模型时自动作为上限兜底。'),
+            ),
+            h('input', {
+              type: 'number',
+              min: 5,
+              max: 95,
+              step: 1,
+              value: ratioPct,
+              disabled: !writable,
+              onChange: (e) => setRatioPct(Number(e.target.value)),
+              style: { ...inputStyle, width: 88, textAlign: 'right' },
+            }),
+          ),
+          h('input', {
+            type: 'range',
+            min: 5,
+            max: 95,
+            step: 1,
+            value: Number.isFinite(ratioPct) ? ratioPct : 75,
+            disabled: !writable,
+            onChange: (e) => setRatioPct(Number(e.target.value)),
+            style: { width: '100%', marginTop: 6, accentColor: '#38bdf8' },
+          }),
+        ),
+        // Retain ratio slider + input
+        h(
+          'div',
+          { style: { opacity: enabled ? 1 : 0.55 } },
+          h(
+            'div',
+            { style: rowStyle },
+            h(
+              'div',
+              null,
+              h('div', { style: labelStyle }, '压缩后原文保留比例（%）'),
+              h('div', { style: hintStyle }, '保留最近一段原文不被压缩；内部自动限制不超过触发比例的一半。'),
+            ),
+            h('input', {
+              type: 'number',
+              min: 2,
+              max: 50,
+              step: 1,
+              value: retainPct,
+              disabled: !writable,
+              onChange: (e) => setRetainPct(Number(e.target.value)),
+              style: { ...inputStyle, width: 88, textAlign: 'right' },
+            }),
+          ),
+          h('input', {
+            type: 'range',
+            min: 2,
+            max: 50,
+            step: 1,
+            value: Number.isFinite(retainPct) ? retainPct : 16,
+            disabled: !writable,
+            onChange: (e) => setRetainPct(Number(e.target.value)),
+            style: { width: '100%', marginTop: 6, accentColor: '#38bdf8' },
+          }),
+        ),
+        // Presets & Exclusions
+        h(
+          'div',
+          { style: { opacity: enabled ? 1 : 0.55 } },
+          h(
+            'div',
+            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+            h('div', { style: labelStyle }, '生效模式与排除模式'),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !writable,
+                  style: chipBtn(presetsText.trim() === '*' && excludeText.trim() === 'chat'),
+                  onClick: () => {
+                    setPresetsText('*');
+                    setExcludeText('chat');
+                  },
+                },
+                '除聊天外全模式',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !writable,
+                  style: chipBtn(presetsText.trim() === '*' && excludeText.trim() === ''),
+                  onClick: () => {
+                    setPresetsText('*');
+                    setExcludeText('');
+                  },
+                },
+                '全部模式',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !writable,
+                  style: chipBtn(false),
+                  onClick: () => {
+                    setPresetsText('standard, ptc, minimal');
+                    setExcludeText('');
+                  },
+                },
+                '仅标准/PTC/极简',
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 8 } },
+            h(
+              'div',
+              null,
+              h('div', { style: hintStyle }, '生效模式（* 表示全部）'),
+              h('input', {
+                type: 'text',
+                value: presetsText,
+                disabled: !writable,
+                placeholder: '*',
+                onChange: (e) => setPresetsText(e.target.value),
+                style: { ...inputStyle, marginTop: 4 },
+              }),
+            ),
+            h(
+              'div',
+              null,
+              h('div', { style: hintStyle }, '排除模式（留空表示不排除）'),
+              h('input', {
+                type: 'text',
+                value: excludeText,
+                disabled: !writable,
+                placeholder: 'chat',
+                onChange: (e) => setExcludeText(e.target.value),
+                style: { ...inputStyle, marginTop: 4 },
+              }),
+            ),
+          ),
+        ),
+        // Footer actions
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 4, flexWrap: 'wrap' } },
+          h(
+            'div',
+            {
+              style: {
+                fontSize: 12,
+                color: notice
+                  ? notice.tone === 'error'
+                    ? '#f87171'
+                    : '#4ade80'
+                  : 'var(--dsw-alias-label-secondary, #94a3b8)',
+              },
+            },
+            notice ? notice.text : '修改后点击保存即可实时生效，无需重启 DSH。',
+          ),
+          h(
+            'div',
+            { style: { display: 'flex', gap: 8 } },
+            h(
+              'button',
+              {
+                type: 'button',
+                disabled: !writable,
+                style: chipBtn(false),
+                onClick: () => {
+                  setEnabled(true);
+                  setTokensText('350000');
+                  setRatioPct(75);
+                  setRetainPct(16);
+                  setPresetsText('*');
+                  setExcludeText('chat');
+                },
+              },
+              '恢复默认 (350K)',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                disabled: !writable,
+                onClick: handleSave,
+                style: {
+                  padding: '8px 16px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: writable ? '#38bdf8' : 'rgba(148,163,184,0.3)',
+                  color: '#0b1220',
+                  fontWeight: 600,
+                  fontSize: 13,
+                  cursor: writable ? 'pointer' : 'not-allowed',
+                },
+              },
+              saving ? '保存中…' : '保存并立即生效',
+            ),
+          ),
+        ),
+      );
+    }
+
+    return {
+      inject: ['slots', 'configForms'],
+      apply(ctx) {
+        const form = ctx.configForms.get('compaction-threshold');
+        ctx.slots.inject('plugins.bundle.config', () =>
+          ctx.slots.register(
+            {
+              name: 'plugins.bundle.config',
+              key: '@mxh110708/dsh-compaction-threshold',
+              id: 'compaction-threshold-config',
+              inject: () => ({ form }),
+            },
+            CompactionConfigPanel,
+          ),
+        );
+      },
+    };
+  },
+});
