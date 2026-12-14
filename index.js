@@ -43,7 +43,7 @@ export const Config = z.object({
     .max(0.5)
     .default(0.16)
     .volatile()
-    .description('压缩后原文保留比例（自动限制在触发比例的 50% 以内）'),
+    .description('压缩后原文保留比例（按实际触发阈值计算，而非整窗 1M；例如 350K × 16% ≈ 56K tokens）'),
   presets: z
     .array(z.string())
     .default([...DEFAULT_PRESETS])

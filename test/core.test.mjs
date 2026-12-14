@@ -17,8 +17,10 @@ test('computePolicy hits exact 350K tokens on 1M DeepSeek window', () => {
   const policy = computePolicy(config, DEFAULT_CONTEXT_WINDOW);
   assert.equal(policy.contextWindow, 1048576);
   assert.equal(policy.targetTokens, 350000);
+  assert.equal(policy.retainTokens, 56000);
+  assert.equal(policy.retainOfThreshold, 0.16);
   assert.ok(policy.retainRatio < policy.thresholdRatio);
-  assert.equal(policy.retainRatio, 0.16);
+  assert.ok(Math.abs(policy.retainRatio - policy.thresholdRatio * 0.16) < 1e-12);
 });
 
 test('computePolicy hits exact 512K tokens on 1M window', () => {
@@ -32,13 +34,15 @@ test('computePolicy caps at thresholdRatio on smaller 128K window', () => {
   const policy = computePolicy(config, 128000);
   assert.equal(policy.thresholdRatio, 0.75);
   assert.equal(policy.targetTokens, 96000);
+  assert.equal(policy.retainTokens, 15360);
+  assert.ok(Math.abs(policy.retainRatio - 0.12) < 1e-12);
 });
 
-test('computePolicy clamps retainRatio strictly below low thresholdRatio', () => {
+test('computePolicy scales retainRatio proportionally on low thresholdRatio', () => {
   const config = normalizeConfig({ thresholdTokens: 0, thresholdRatio: 0.1, retainRatio: 0.16 });
   const policy = computePolicy(config, 1048576);
   assert.equal(policy.thresholdRatio, 0.1);
-  assert.equal(policy.retainRatio, 0.05);
+  assert.ok(Math.abs(policy.retainRatio - 0.016) < 1e-12);
   assert.ok(policy.retainRatio < policy.thresholdRatio);
 });
 
@@ -115,6 +119,7 @@ test('formatStatus renders readable summary', () => {
   const policy = computePolicy(cfg, 1048576);
   const text = formatStatus(cfg, { presetId: 'standard', policy, active: true });
   assert.match(text, /350,000/);
+  assert.match(text, /56,000/);
   assert.match(text, /standard/);
   assert.match(text, /已接管/);
 });

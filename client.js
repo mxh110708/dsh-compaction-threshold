@@ -116,6 +116,10 @@ window.__ModuleLoader__.load({
           : ratioPct / 100;
       const clamped1MRatio = Math.min(0.95, Math.max(0.05, Number.isFinite(effective1MRatio) ? effective1MRatio : 0.75));
       const effective1MTokens = Math.floor(WINDOW_1M * clamped1MRatio);
+      const safeRetainPct = Number.isFinite(Number(retainPct))
+        ? Math.min(50, Math.max(2, Number(retainPct)))
+        : 16;
+      const effective1MRetainTokens = Math.floor(effective1MTokens * (safeRetainPct / 100));
 
       const handleSave = async () => {
         setNotice(null);
@@ -437,7 +441,11 @@ window.__ModuleLoader__.load({
               'div',
               null,
               h('div', { style: labelStyle }, '压缩后原文保留比例（%）'),
-              h('div', { style: hintStyle }, '保留最近一段原文不被压缩；内部自动限制不超过触发比例的一半。'),
+              h(
+                'div',
+                { style: hintStyle },
+                `按触发阈值计算（非整窗 1M）：当前 1M 窗口下约保留最近 ${effective1MRetainTokens.toLocaleString('en-US')} tokens 原文不被压缩（触发阈值的 ${safeRetainPct}%）。`,
+              ),
             ),
             h('input', {
               type: 'number',

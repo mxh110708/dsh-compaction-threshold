@@ -61,15 +61,17 @@ export function computePolicy(config, contextWindow) {
       : config.thresholdRatio;
 
   const effectiveRatio = clamp(rawRatio, MIN_RATIO, MAX_RATIO);
-  const effectiveRetainRatio = Math.min(
-    config.retainRatio,
-    Math.max(0.01, effectiveRatio * 0.5),
-  );
+  const targetTokens = Math.floor(window * effectiveRatio);
+  const retainOfThreshold = clamp(config.retainRatio, MIN_RETAIN_RATIO, MAX_RETAIN_RATIO);
+  const effectiveRetainRatio = effectiveRatio * retainOfThreshold;
+  const retainTokens = Math.floor(targetTokens * retainOfThreshold);
 
   return {
     thresholdRatio: effectiveRatio,
     retainRatio: effectiveRetainRatio,
-    targetTokens: Math.floor(window * effectiveRatio),
+    retainOfThreshold,
+    targetTokens,
+    retainTokens,
     contextWindow: window,
   };
 }
@@ -254,7 +256,7 @@ export function formatStatus(config, { presetId, policy, active } = {}) {
   const lines = [
     `自动压缩阈值状态: ${config.enabled ? '已启用' : '已关闭'}`,
     `配置策略: ${modeText}`,
-    `原文保留比例: ${(config.retainRatio * 100).toFixed(1)}%`,
+    `原文保留比例: ${(config.retainRatio * 100).toFixed(1)}%（按触发阈值计算）`,
     `生效模式: ${config.presets.join(', ')}${excludeText}`,
   ];
 
@@ -262,8 +264,10 @@ export function formatStatus(config, { presetId, policy, active } = {}) {
     lines.push(`当前会话模式: ${presetId}（${active ? '已接管' : '未接管，使用默认阈值'}）`);
   }
   if (policy) {
+    const retainPct = ((policy.retainOfThreshold ?? config.retainRatio) * 100).toFixed(1);
+    const retainTok = policy.retainTokens ?? Math.floor(policy.targetTokens * config.retainRatio);
     lines.push(
-      `当前模型生效阈值: ${policy.targetTokens.toLocaleString('en-US')} / ${policy.contextWindow.toLocaleString('en-US')} tokens (${(policy.thresholdRatio * 100).toFixed(2)}%)，保留 ${(policy.retainRatio * 100).toFixed(2)}%`,
+      `当前模型生效阈值: ${policy.targetTokens.toLocaleString('en-US')} / ${policy.contextWindow.toLocaleString('en-US')} tokens (${(policy.thresholdRatio * 100).toFixed(2)}%)，保留约 ${retainTok.toLocaleString('en-US')} tokens（触发阈值的 ${retainPct}%）`,
     );
   }
   return lines.join('\n');
