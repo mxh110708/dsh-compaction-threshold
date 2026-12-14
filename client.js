@@ -4,23 +4,46 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const WINDOW_1M = 1048576;
+    const BUILTIN_MODES = [
+      { id: 'standard', label: '标准模式' },
+      { id: 'chat', label: '聊天模式' },
+      { id: 'ptc', label: 'PTC 模式' },
+      { id: 'minimal', label: '极简模式' },
+      { id: 'cordis', label: '创造模式' },
+    ];
+    const BUILTIN_MODE_IDS = new Set(BUILTIN_MODES.map((m) => m.id));
 
     function round1(num) {
       return Math.round(num * 10) / 10;
     }
 
-    function parseList(text) {
-      const seen = new Set();
-      const out = [];
-      for (const part of String(text || '').split(/[\r\n,;\s]+/)) {
-        const item = part.trim();
-        if (!item) continue;
-        const k = item.toLowerCase();
-        if (seen.has(k)) continue;
-        seen.add(k);
-        out.push(item);
+    function decodeModeSelection(presets, excludePresets) {
+      const pList = Array.isArray(presets) && presets.length > 0 ? presets : ['*'];
+      const eSet = new Set(Array.isArray(excludePresets) ? excludePresets : []);
+      if (pList.includes('*')) {
+        const selected = new Set(
+          BUILTIN_MODES.map((m) => m.id).filter((id) => !eSet.has(id)),
+        );
+        return { selected, includeCustom: true, extraCustom: [] };
       }
-      return out;
+      const pSet = new Set(pList);
+      const selected = new Set(
+        BUILTIN_MODES.map((m) => m.id).filter((id) => pSet.has(id) && !eSet.has(id)),
+      );
+      const extraCustom = pList.filter((id) => !BUILTIN_MODE_IDS.has(id) && !eSet.has(id));
+      return { selected, includeCustom: false, extraCustom };
+    }
+
+    function encodeModeSelection(selected, includeCustom, extraCustom) {
+      if (includeCustom) {
+        const excludePresets = BUILTIN_MODES.map((m) => m.id).filter((id) => !selected.has(id));
+        return { presets: ['*'], excludePresets };
+      }
+      const presets = [
+        ...BUILTIN_MODES.map((m) => m.id).filter((id) => selected.has(id)),
+        ...(Array.isArray(extraCustom) ? extraCustom : []),
+      ];
+      return { presets, excludePresets: [] };
     }
 
     function ToggleSwitch({ checked, disabled, onChange, label }) {
@@ -72,18 +95,17 @@ window.__ModuleLoader__.load({
       const initIsTokens = initTokens > 0;
       const initRatioPct = round1((val.thresholdRatio ?? 0.75) * 100);
 
+      const initModes = decodeModeSelection(val.presets ?? ['*'], val.excludePresets ?? ['chat']);
+
       const [enabled, setEnabled] = React.useState(val.enabled !== false);
       const [thresholdMode, setThresholdMode] = React.useState(initIsTokens ? 'tokens' : 'ratio');
       const [tokensText, setTokensText] = React.useState(initIsTokens ? String(initTokens) : '350000');
       const [capRatioPct, setCapRatioPct] = React.useState(initIsTokens ? initRatioPct : 75);
       const [ratioPct, setRatioPct] = React.useState(initIsTokens ? 75 : initRatioPct);
       const [retainPct, setRetainPct] = React.useState(round1((val.retainRatio ?? 0.16) * 100));
-      const [presetsText, setPresetsText] = React.useState(
-        Array.isArray(val.presets) ? val.presets.join(', ') : '*',
-      );
-      const [excludeText, setExcludeText] = React.useState(
-        Array.isArray(val.excludePresets) ? val.excludePresets.join(', ') : 'chat',
-      );
+      const [selectedModes, setSelectedModes] = React.useState(() => initModes.selected);
+      const [includeCustom, setIncludeCustom] = React.useState(initModes.includeCustom);
+      const [extraCustom, setExtraCustom] = React.useState(initModes.extraCustom);
       const [saving, setSaving] = React.useState(false);
       const [notice, setNotice] = React.useState(null);
 
@@ -92,17 +114,29 @@ window.__ModuleLoader__.load({
         const nextTokens = snap.value.thresholdTokens ?? 350000;
         const isTokens = nextTokens > 0;
         const nextRatioPct = round1((snap.value.thresholdRatio ?? 0.75) * 100);
+        const nextModes = decodeModeSelection(
+          snap.value.presets ?? ['*'],
+          snap.value.excludePresets ?? ['chat'],
+        );
         setEnabled(snap.value.enabled !== false);
         setThresholdMode(isTokens ? 'tokens' : 'ratio');
         setTokensText(isTokens ? String(nextTokens) : '350000');
         setCapRatioPct(isTokens ? nextRatioPct : 75);
         setRatioPct(isTokens ? 75 : nextRatioPct);
         setRetainPct(round1((snap.value.retainRatio ?? 0.16) * 100));
-        setPresetsText(Array.isArray(snap.value.presets) ? snap.value.presets.join(', ') : '*');
-        setExcludeText(
-          Array.isArray(snap.value.excludePresets) ? snap.value.excludePresets.join(', ') : 'chat',
-        );
+        setSelectedModes(nextModes.selected);
+        setIncludeCustom(nextModes.includeCustom);
+        setExtraCustom(nextModes.extraCustom);
       }, [snap.status, snap.revision]);
+
+      const toggleMode = (modeId) => {
+        setSelectedModes((prev) => {
+          const next = new Set(prev);
+          if (next.has(modeId)) next.delete(modeId);
+          else next.add(modeId);
+          return next;
+        });
+      };
 
       const writable = snap.status === 'ready' && snap.writable && !saving;
 
@@ -153,12 +187,15 @@ window.__ModuleLoader__.load({
           setNotice({ tone: 'error', text: '原文保留比例必须在 2% ~ 50% 之间' });
           return;
         }
-        const presets = parseList(presetsText);
-        if (presets.length === 0) {
-          setNotice({ tone: 'error', text: '生效模式不能为空，可填 * 表示全部模式' });
+        const { presets, excludePresets } = encodeModeSelection(
+          selectedModes,
+          includeCustom,
+          extraCustom,
+        );
+        if (!includeCustom && presets.length === 0) {
+          setNotice({ tone: 'error', text: '请至少选中一个生效模式（如需全部停用，请关闭上方总开关）' });
           return;
         }
-        const excludePresets = parseList(excludeText);
 
         setSaving(true);
         try {
@@ -469,87 +506,100 @@ window.__ModuleLoader__.load({
             style: { width: '100%', marginTop: 6, accentColor: '#38bdf8' },
           }),
         ),
-        // Presets & Exclusions
+        // Direct per-mode toggle chips
         h(
           'div',
           { style: { opacity: enabled ? 1 : 0.55 } },
+          h('div', { style: labelStyle }, '生效模式'),
+          h('div', { style: hintStyle }, '点击选中或取消选中需要接管自动压缩阈值的模式。'),
           h(
             'div',
-            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-            h('div', { style: labelStyle }, '生效模式与排除模式'),
-            h(
-              'div',
-              { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  disabled: !writable,
-                  style: chipBtn(presetsText.trim() === '*' && excludeText.trim() === 'chat'),
-                  onClick: () => {
-                    setPresetsText('*');
-                    setExcludeText('chat');
+            { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
+            [
+              ...BUILTIN_MODES.map((m) => {
+                const checked = selectedModes.has(m.id);
+                return h(
+                  'button',
+                  {
+                    key: m.id,
+                    type: 'button',
+                    role: 'checkbox',
+                    'aria-checked': checked,
+                    disabled: !writable,
+                    style: {
+                      ...chipBtn(checked),
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    },
+                    onClick: () => toggleMode(m.id),
                   },
-                },
-                '除聊天外全模式',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  disabled: !writable,
-                  style: chipBtn(presetsText.trim() === '*' && excludeText.trim() === ''),
-                  onClick: () => {
-                    setPresetsText('*');
-                    setExcludeText('');
-                  },
-                },
-                '全部模式',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  disabled: !writable,
-                  style: chipBtn(false),
-                  onClick: () => {
-                    setPresetsText('standard, ptc, minimal');
-                    setExcludeText('');
-                  },
-                },
-                '仅标准/PTC/极简',
-              ),
-            ),
-          ),
-          h(
-            'div',
-            { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 8 } },
-            h(
-              'div',
-              null,
-              h('div', { style: hintStyle }, '生效模式（* 表示全部）'),
-              h('input', {
-                type: 'text',
-                value: presetsText,
-                disabled: !writable,
-                placeholder: '*',
-                onChange: (e) => setPresetsText(e.target.value),
-                style: { ...inputStyle, marginTop: 4 },
+                  h(
+                    'span',
+                    {
+                      style: {
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 14,
+                        height: 14,
+                        borderRadius: 4,
+                        fontSize: 10,
+                        lineHeight: 1,
+                        border: checked
+                          ? '1px solid #38bdf8'
+                          : '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.28))',
+                        background: checked ? '#38bdf8' : 'transparent',
+                        color: '#0b1220',
+                        fontWeight: 700,
+                      },
+                    },
+                    checked ? '✓' : '',
+                  ),
+                  m.label,
+                );
               }),
-            ),
-            h(
-              'div',
-              null,
-              h('div', { style: hintStyle }, '排除模式（留空表示不排除）'),
-              h('input', {
-                type: 'text',
-                value: excludeText,
-                disabled: !writable,
-                placeholder: 'chat',
-                onChange: (e) => setExcludeText(e.target.value),
-                style: { ...inputStyle, marginTop: 4 },
-              }),
-            ),
+              h(
+                'button',
+                {
+                  key: '__custom__',
+                  type: 'button',
+                  role: 'checkbox',
+                  'aria-checked': includeCustom,
+                  disabled: !writable,
+                  style: {
+                    ...chipBtn(includeCustom),
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  },
+                  onClick: () => setIncludeCustom((v) => !v),
+                },
+                h(
+                  'span',
+                  {
+                    style: {
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 14,
+                      height: 14,
+                      borderRadius: 4,
+                      fontSize: 10,
+                      lineHeight: 1,
+                      border: includeCustom
+                        ? '1px solid #38bdf8'
+                        : '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.28))',
+                      background: includeCustom ? '#38bdf8' : 'transparent',
+                      color: '#0b1220',
+                      fontWeight: 700,
+                    },
+                  },
+                  includeCustom ? '✓' : '',
+                ),
+                '其他自定义模式',
+              ),
+            ],
           ),
         ),
         // Footer actions
@@ -586,8 +636,9 @@ window.__ModuleLoader__.load({
                   setCapRatioPct(75);
                   setRatioPct(75);
                   setRetainPct(16);
-                  setPresetsText('*');
-                  setExcludeText('chat');
+                  setSelectedModes(new Set(['standard', 'ptc', 'minimal', 'cordis']));
+                  setIncludeCustom(true);
+                  setExtraCustom([]);
                 },
               },
               '恢复默认 (350K)',
