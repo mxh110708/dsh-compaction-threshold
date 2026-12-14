@@ -5,6 +5,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const WINDOW_1M = 1048576;
 
+    function round1(num) {
+      return Math.round(num * 10) / 10;
+    }
+
     function parseList(text) {
       const seen = new Set();
       const out = [];
@@ -64,14 +68,16 @@ window.__ModuleLoader__.load({
       const snap = React.useSyncExternalStore(subscribe, getSnapshot);
 
       const val = snap.value || {};
+      const initTokens = val.thresholdTokens ?? 350000;
+      const initIsTokens = initTokens > 0;
+      const initRatioPct = round1((val.thresholdRatio ?? 0.75) * 100);
+
       const [enabled, setEnabled] = React.useState(val.enabled !== false);
-      const [tokensText, setTokensText] = React.useState(String(val.thresholdTokens ?? 350000));
-      const [ratioPct, setRatioPct] = React.useState(
-        Math.round(((val.thresholdRatio ?? 0.75) * 100) * 10) / 10,
-      );
-      const [retainPct, setRetainPct] = React.useState(
-        Math.round(((val.retainRatio ?? 0.16) * 100) * 10) / 10,
-      );
+      const [thresholdMode, setThresholdMode] = React.useState(initIsTokens ? 'tokens' : 'ratio');
+      const [tokensText, setTokensText] = React.useState(initIsTokens ? String(initTokens) : '350000');
+      const [capRatioPct, setCapRatioPct] = React.useState(initIsTokens ? initRatioPct : 75);
+      const [ratioPct, setRatioPct] = React.useState(initIsTokens ? 75 : initRatioPct);
+      const [retainPct, setRetainPct] = React.useState(round1((val.retainRatio ?? 0.16) * 100));
       const [presetsText, setPresetsText] = React.useState(
         Array.isArray(val.presets) ? val.presets.join(', ') : '*',
       );
@@ -83,10 +89,15 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (snap.status !== 'ready' || !snap.value) return;
+        const nextTokens = snap.value.thresholdTokens ?? 350000;
+        const isTokens = nextTokens > 0;
+        const nextRatioPct = round1((snap.value.thresholdRatio ?? 0.75) * 100);
         setEnabled(snap.value.enabled !== false);
-        setTokensText(String(snap.value.thresholdTokens ?? 350000));
-        setRatioPct(Math.round(((snap.value.thresholdRatio ?? 0.75) * 100) * 10) / 10);
-        setRetainPct(Math.round(((snap.value.retainRatio ?? 0.16) * 100) * 10) / 10);
+        setThresholdMode(isTokens ? 'tokens' : 'ratio');
+        setTokensText(isTokens ? String(nextTokens) : '350000');
+        setCapRatioPct(isTokens ? nextRatioPct : 75);
+        setRatioPct(isTokens ? 75 : nextRatioPct);
+        setRetainPct(round1((snap.value.retainRatio ?? 0.16) * 100));
         setPresetsText(Array.isArray(snap.value.presets) ? snap.value.presets.join(', ') : '*');
         setExcludeText(
           Array.isArray(snap.value.excludePresets) ? snap.value.excludePresets.join(', ') : 'chat',
@@ -96,24 +107,43 @@ window.__ModuleLoader__.load({
       const writable = snap.status === 'ready' && snap.writable && !saving;
 
       const parsedTokens = Number(tokensText.trim());
-      const validTokens = Number.isInteger(parsedTokens) && parsedTokens >= 0;
+      const validTokens = Number.isInteger(parsedTokens) && parsedTokens >= 10000;
       const effective1MRatio =
-        validTokens && parsedTokens > 0
-          ? Math.min(ratioPct / 100, parsedTokens / WINDOW_1M)
+        thresholdMode === 'tokens'
+          ? validTokens
+            ? Math.min(capRatioPct / 100, parsedTokens / WINDOW_1M)
+            : capRatioPct / 100
           : ratioPct / 100;
-      const effective1MTokens = Math.floor(WINDOW_1M * Math.min(0.95, Math.max(0.05, effective1MRatio)));
+      const clamped1MRatio = Math.min(0.95, Math.max(0.05, Number.isFinite(effective1MRatio) ? effective1MRatio : 0.75));
+      const effective1MTokens = Math.floor(WINDOW_1M * clamped1MRatio);
 
       const handleSave = async () => {
         setNotice(null);
-        if (!validTokens || (parsedTokens > 0 && parsedTokens < 10000)) {
-          setNotice({ tone: 'error', text: '目标 Token 数请填 0（纯按比例）或 >= 10000 的整数（如 350000）' });
-          return;
+        let saveTokens;
+        let saveRatio;
+
+        if (thresholdMode === 'tokens') {
+          if (!validTokens) {
+            setNotice({ tone: 'error', text: '目标触发 Token 数必须为 >= 10000 的整数（例如 350000）' });
+            return;
+          }
+          const cap = Number(capRatioPct) / 100;
+          if (!Number.isFinite(cap) || cap < 0.05 || cap > 0.95) {
+            setNotice({ tone: 'error', text: '上下文窗口比例上限必须在 5% ~ 95% 之间' });
+            return;
+          }
+          saveTokens = parsedTokens;
+          saveRatio = Math.round(cap * 10000) / 10000;
+        } else {
+          const ratio = Number(ratioPct) / 100;
+          if (!Number.isFinite(ratio) || ratio < 0.05 || ratio > 0.95) {
+            setNotice({ tone: 'error', text: '触发百分比必须在 5% ~ 95% 之间' });
+            return;
+          }
+          saveTokens = 0;
+          saveRatio = Math.round(ratio * 10000) / 10000;
         }
-        const ratio = Number(ratioPct) / 100;
-        if (!Number.isFinite(ratio) || ratio < 0.05 || ratio > 0.95) {
-          setNotice({ tone: 'error', text: '窗口比例上限必须在 5% ~ 95% 之间' });
-          return;
-        }
+
         const retain = Number(retainPct) / 100;
         if (!Number.isFinite(retain) || retain < 0.02 || retain > 0.5) {
           setNotice({ tone: 'error', text: '原文保留比例必须在 2% ~ 50% 之间' });
@@ -130,8 +160,8 @@ window.__ModuleLoader__.load({
         try {
           const ok = await form.mutate([
             { op: 'set', path: ['enabled'], value: enabled },
-            { op: 'set', path: ['thresholdTokens'], value: parsedTokens },
-            { op: 'set', path: ['thresholdRatio'], value: Math.round(ratio * 10000) / 10000 },
+            { op: 'set', path: ['thresholdTokens'], value: saveTokens },
+            { op: 'set', path: ['thresholdRatio'], value: saveRatio },
             { op: 'set', path: ['retainRatio'], value: Math.round(retain * 10000) / 10000 },
             { op: 'set', path: ['presets'], value: presets },
             { op: 'set', path: ['excludePresets'], value: excludePresets },
@@ -157,6 +187,15 @@ window.__ModuleLoader__.load({
         flexDirection: 'column',
         gap: 16,
       };
+      const subPanelStyle = {
+        border: '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.1))',
+        borderRadius: 10,
+        padding: 14,
+        background: 'var(--dsw-alias-bg-base, rgba(0,0,0,0.16))',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
+      };
       const rowStyle = {
         display: 'flex',
         justifyContent: 'space-between',
@@ -177,7 +216,7 @@ window.__ModuleLoader__.load({
         fontFamily: 'inherit',
       };
       const chipBtn = (active) => ({
-        padding: '5px 10px',
+        padding: '6px 12px',
         borderRadius: 8,
         border: active
           ? '1px solid #38bdf8'
@@ -185,6 +224,7 @@ window.__ModuleLoader__.load({
         background: active ? 'rgba(56,189,248,0.18)' : 'transparent',
         color: active ? '#e0f2fe' : 'var(--dsw-alias-label-primary, #e2e8f0)',
         fontSize: 12,
+        fontWeight: active ? 600 : 400,
         cursor: writable ? 'pointer' : 'not-allowed',
       });
 
@@ -224,83 +264,167 @@ window.__ModuleLoader__.load({
             onChange: setEnabled,
           }),
         ),
-        // Target token count
+        // Mutually exclusive threshold mode selector
         h(
           'div',
-          { style: { opacity: enabled ? 1 : 0.55 } },
-          h('div', { style: labelStyle }, '目标触发 Token 数（任意整数；填 0 表示纯按下方比例）'),
+          { style: { opacity: enabled ? 1 : 0.55, display: 'flex', flexDirection: 'column', gap: 10 } },
           h(
             'div',
-            { style: hintStyle },
-            `当前 1M 窗口（1,048,576）下实际触发点：约 ${effective1MTokens.toLocaleString('en-US')} tokens（${(effective1MRatio * 100).toFixed(1)}%）`,
-          ),
-          h(
-            'div',
-            { style: { display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' } },
-            [
-              [250000, '250K'],
-              [350000, '350K（推荐）'],
-              [512000, '512K（对标 Codex）'],
-              [650000, '650K'],
-              [0, '纯按比例 (0)'],
-            ].map(([num, text]) =>
-              h(
-                'button',
-                {
-                  key: String(num),
-                  type: 'button',
-                  disabled: !writable,
-                  style: chipBtn(validTokens && parsedTokens === num),
-                  onClick: () => setTokensText(String(num)),
-                },
-                text,
-              ),
-            ),
-          ),
-          h('input', {
-            type: 'number',
-            min: 0,
-            step: 10000,
-            value: tokensText,
-            disabled: !writable,
-            onChange: (e) => setTokensText(e.target.value),
-            style: { ...inputStyle, marginTop: 8 },
-          }),
-        ),
-        // Ratio ceiling / fallback slider + input
-        h(
-          'div',
-          { style: { opacity: enabled ? 1 : 0.55 } },
-          h(
-            'div',
-            { style: rowStyle },
+            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' } },
             h(
               'div',
               null,
-              h('div', { style: labelStyle }, '上下文窗口比例上限 / 回退比例（%）'),
-              h('div', { style: hintStyle }, '当 Token 数设为 0 时按此比例触发；切到 128K 等小窗口模型时自动作为上限兜底。'),
+              h('div', { style: labelStyle }, '压缩阈值触发方式（二选一）'),
+              h(
+                'div',
+                { style: hintStyle },
+                `当前 1M 窗口（1,048,576）下实际触发点：约 ${effective1MTokens.toLocaleString('en-US')} tokens（${(clamped1MRatio * 100).toFixed(1)}%）`,
+              ),
             ),
-            h('input', {
-              type: 'number',
-              min: 5,
-              max: 95,
-              step: 1,
-              value: ratioPct,
-              disabled: !writable,
-              onChange: (e) => setRatioPct(Number(e.target.value)),
-              style: { ...inputStyle, width: 88, textAlign: 'right' },
-            }),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 8 } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !writable,
+                  style: chipBtn(thresholdMode === 'tokens'),
+                  onClick: () => setThresholdMode('tokens'),
+                },
+                '目标触发 Token 数',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !writable,
+                  style: chipBtn(thresholdMode === 'ratio'),
+                  onClick: () => setThresholdMode('ratio'),
+                },
+                '百分比数',
+              ),
+            ),
           ),
-          h('input', {
-            type: 'range',
-            min: 5,
-            max: 95,
-            step: 1,
-            value: Number.isFinite(ratioPct) ? ratioPct : 75,
-            disabled: !writable,
-            onChange: (e) => setRatioPct(Number(e.target.value)),
-            style: { width: '100%', marginTop: 6, accentColor: '#38bdf8' },
-          }),
+          thresholdMode === 'tokens'
+            ? h(
+                'div',
+                { style: subPanelStyle },
+                // Token count input + single 350K quick button
+                h(
+                  'div',
+                  null,
+                  h(
+                    'div',
+                    { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                    h('div', { style: labelStyle }, '目标触发 Token 数（任意整数，≥ 10,000）'),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        disabled: !writable,
+                        style: chipBtn(validTokens && parsedTokens === 350000),
+                        onClick: () => setTokensText('350000'),
+                      },
+                      '350K（推荐）',
+                    ),
+                  ),
+                  h('input', {
+                    type: 'number',
+                    min: 10000,
+                    step: 10000,
+                    value: tokensText,
+                    disabled: !writable,
+                    placeholder: '350000',
+                    onChange: (e) => setTokensText(e.target.value),
+                    style: { ...inputStyle, marginTop: 8 },
+                  }),
+                ),
+                // Ceiling / fallback ratio inside Token mode
+                h(
+                  'div',
+                  null,
+                  h(
+                    'div',
+                    { style: rowStyle },
+                    h(
+                      'div',
+                      null,
+                      h('div', { style: labelStyle }, '上下文窗口比例上限 / 回退比例（%）'),
+                      h('div', { style: hintStyle }, '切到 128K 等小窗口模型时自动按此比例作为上限兜底，避免超出模型窗口。'),
+                    ),
+                    h('input', {
+                      type: 'number',
+                      min: 5,
+                      max: 95,
+                      step: 1,
+                      value: capRatioPct,
+                      disabled: !writable,
+                      onChange: (e) => setCapRatioPct(Number(e.target.value)),
+                      style: { ...inputStyle, width: 88, textAlign: 'right' },
+                    }),
+                  ),
+                  h('input', {
+                    type: 'range',
+                    min: 5,
+                    max: 95,
+                    step: 1,
+                    value: Number.isFinite(capRatioPct) ? capRatioPct : 75,
+                    disabled: !writable,
+                    onChange: (e) => setCapRatioPct(Number(e.target.value)),
+                    style: { width: '100%', marginTop: 6, accentColor: '#38bdf8' },
+                  }),
+                ),
+              )
+            : h(
+                'div',
+                { style: subPanelStyle },
+                // Pure percentage mode + single 75% quick button
+                h(
+                  'div',
+                  null,
+                  h(
+                    'div',
+                    { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                    h('div', { style: labelStyle }, '触发压缩的上下文窗口百分比（%）'),
+                    h(
+                      'div',
+                      { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          disabled: !writable,
+                          style: chipBtn(Number(ratioPct) === 75),
+                          onClick: () => setRatioPct(75),
+                        },
+                        '75%（官方默认）',
+                      ),
+                      h('input', {
+                        type: 'number',
+                        min: 5,
+                        max: 95,
+                        step: 1,
+                        value: ratioPct,
+                        disabled: !writable,
+                        onChange: (e) => setRatioPct(Number(e.target.value)),
+                        style: { ...inputStyle, width: 88, textAlign: 'right' },
+                      }),
+                    ),
+                  ),
+                  h('div', { style: hintStyle }, '纯按当前模型上下文窗口百分比触发压缩，随不同模型窗口自动等比缩放。'),
+                  h('input', {
+                    type: 'range',
+                    min: 5,
+                    max: 95,
+                    step: 1,
+                    value: Number.isFinite(ratioPct) ? ratioPct : 75,
+                    disabled: !writable,
+                    onChange: (e) => setRatioPct(Number(e.target.value)),
+                    style: { width: '100%', marginTop: 8, accentColor: '#38bdf8' },
+                  }),
+                ),
+              ),
         ),
         // Retain ratio slider + input
         h(
@@ -449,7 +573,9 @@ window.__ModuleLoader__.load({
                 style: chipBtn(false),
                 onClick: () => {
                   setEnabled(true);
+                  setThresholdMode('tokens');
                   setTokensText('350000');
+                  setCapRatioPct(75);
                   setRatioPct(75);
                   setRetainPct(16);
                   setPresetsText('*');
