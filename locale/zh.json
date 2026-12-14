@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "自动压缩阈值控制",
+    "description": "按 Token 数量或窗口比例自由调整除聊天以外全部模式（标准、PTC、极简、创造及自定义模式）的自动压缩阈值，支持插件配置面板与 /compact-threshold 命令。",
+    "detail": "docs/DETAIL.md"
+  }
+}
