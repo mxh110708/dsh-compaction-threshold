@@ -1,6 +1,6 @@
 # 自动压缩阈值控制（Compaction Threshold Control）
 
-零第三方依赖的 DeepSeek Harness（DSH）插件，默认对 **除聊天模式（`chat`）以外的全部模式**（标准 `standard`、PTC `ptc`、极简 `minimal`、创造 `cordis` 及未来自定义模式）生效，可自由调整自动上下文压缩阈值，无需手改或冻结官方内置预设文件。
+零第三方依赖的 DeepSeek Harness（DSH）插件，支持全部模式（标准 `standard`、聊天 `chat`、PTC `ptc`、极简 `minimal`、创造 `cordis` 及未来自定义模式）在面板中自由勾选生效范围（默认勾选除聊天外的全部模式），按 Token 数或窗口百分比调整自动上下文压缩阈值，无需手改或冻结官方内置预设文件。
 
 ## 配置项说明
 

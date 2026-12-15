@@ -1,7 +1,7 @@
 {
   "name": "@mxh110708/dsh-compaction-threshold",
-  "version": "1.2.2",
-  "description": "Configurable auto-compaction threshold for all non-chat DeepSeek Harness presets (Standard, PTC, Minimal, Creator, etc.)",
+  "version": "1.2.3",
+  "description": "Configurable auto-compaction threshold for all DeepSeek Harness presets (Standard, Chat, PTC, Minimal, Creator, and custom modes)",
   "type": "module",
   "main": "./index.js",
   "license": "MIT",

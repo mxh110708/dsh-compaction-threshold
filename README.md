@@ -1,6 +1,6 @@
 # @mxh110708/dsh-compaction-threshold
 
-零外部依赖、代码完全可审计的 **DeepSeek Harness (DSH)** 插件：默认对 **除聊天模式 (`chat`) 以外的全部模式**（标准 `standard`、PTC `ptc`、极简 `minimal`、创造 `cordis` 及未来新增的自定义模式）生效，可按 Token 数量或窗口比例自由调整自动上下文压缩阈值。
+零外部依赖、代码完全可审计的 **DeepSeek Harness (DSH)** 插件：支持全部模式（标准 `standard`、聊天 `chat`、PTC `ptc`、极简 `minimal`、创造 `cordis` 及未来自定义模式）按需自由勾选（默认勾选除聊天外的全部模式），可按 Token 数量或窗口百分比自由调整自动上下文压缩阈值。
 
 ## 为什么做这个插件
 

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Compaction Threshold Control",
-    "description": "Freely configure auto-compaction thresholds by token count or ratio across all non-chat presets (Standard, PTC, Minimal, Creator, and custom modes), with a /compact-threshold command.",
+    "description": "Freely configure auto-compaction thresholds by token count or window percentage across all presets (Standard, Chat, PTC, Minimal, Creator, and custom modes) with per-mode selection and a /compact-threshold command.",
     "detail": "docs/DETAIL.md"
   }
 }
